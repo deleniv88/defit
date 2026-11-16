@@ -20,3 +20,9 @@ PWA for a personal gym + fat-loss routine: 2 full-body workouts a week (Day A / 
 
 ## Owner
 Andrii Deleniv · deweb.studio
+
+## Push reminders
+- Profile → «Нагадування»: water and break-from-sitting reminders (+ custom), each with on/off, weekdays, from–to time, interval (15 min–3 h). Stored in `S.reminders` and mirrored to `defit_reminders` (start/end in local minutes, `tz` from the device).
+- Web Push (VAPID). Public key in `index.html` (`VAPID_PUB`) and the Edge Function; private key only in Supabase Edge Function secrets as `VAPID_PRIVATE_KEY`.
+- `supabase/defit-push.sql`: tables `defit_push_subs`, `defit_reminders` + pg_cron job every 5 min → `net.http_post` to the Edge Function `defit-push-tick` (`supabase/functions/defit-push-tick/index.ts`, deployed with Verify JWT off). It sends each due slot once (`last_slot`), removes dead subscriptions (404/410), and `{test:true}` with a user token sends a test push.
+- iPhone: push works only from the Home Screen app (iOS 16.4+); the UI says so in Safari.

@@ -212,6 +212,29 @@ button{cursor:pointer;background:none;border:0;padding:0}
 .pex button{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--ink-3)}
 .pex button svg{width:17px;height:17px}
 
+/* reminders */
+.switch{position:relative;width:50px;height:30px;flex:none}
+.switch input{opacity:0;position:absolute;inset:0;width:100%;height:100%;margin:0;cursor:pointer;z-index:1}
+.switch span{position:absolute;inset:0;border-radius:99px;background:rgba(36,37,39,.14);transition:background .2s}
+.switch span::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:transform .2s}
+.switch input:checked+span{background:linear-gradient(135deg,var(--a),var(--b))}
+.switch input:checked+span::after{transform:translateX(20px)}
+.rem{border-radius:var(--r-xl);padding:14px 16px;margin-top:10px}
+.rem.off .days,.rem.off .rem-t{opacity:.45}
+.rem-h{display:flex;align-items:center;gap:12px}
+.rem-h .main{flex:1;min-width:0}
+.rem-h b{display:block;font-weight:700;font-size:15.5px}
+.rem-h small{display:block;font-size:12.5px;color:var(--ink-3);margin-top:1px}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-top:12px}
+.days button{height:36px;border-radius:11px;font-size:12.5px;font-weight:700;background:rgba(255,255,255,.75);border:1px solid var(--edge);color:var(--ink-3)}
+.days button[aria-pressed="true"]{color:#fff;background:linear-gradient(135deg,var(--a),var(--b));border-color:transparent}
+.rem-t{display:grid;grid-template-columns:1fr 1fr 1.1fr;gap:8px;margin-top:10px}
+.rem-t .field input,.rem-t .field select{padding:10px 8px;font-family:var(--f-num);font-weight:600;-webkit-appearance:none;appearance:none;text-align:center}
+.rem-f{display:flex;justify-content:flex-end;margin-top:6px}
+.rem-f button{font-size:13px;font-weight:600;color:var(--ink-3);padding:8px 2px}
+.note{font-size:13px;color:var(--ink-2);padding:12px 14px;border-radius:14px;background:var(--tint);margin-top:12px;line-height:1.45}
+.note.warn{background:var(--warn-soft);color:var(--warn)}
+
 /* tabs */
 nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:10;padding:0 16px calc(14px + env(safe-area-inset-bottom,0px));pointer-events:none}
 nav.tabs .in{pointer-events:auto;max-width:400px;margin:0 auto;border-radius:999px;padding:8px 10px;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;background:rgba(255,255,255,.62);-webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);border:1px solid var(--edge);box-shadow:0 10px 30px rgba(36,37,39,.1),var(--inset)}
@@ -336,10 +359,15 @@ const MEALS=[{t:"7:30",n:"Сніданок",d:"Омлет з 3 яєць, ово�
 
 /* ---------- state ---------- */
 function fresh(){return{v:1,name:"",photo:"",goal:{weight:72,steps:8000,water:8,kcal:1800,protein:140,perWeek:2},rest:90,
- program:JSON.parse(JSON.stringify(PROGRAM)),sessions:[],deleted:[],body:[],steps:{},meals:{},water:{},active:null,demo:false}}
+ program:JSON.parse(JSON.stringify(PROGRAM)),sessions:[],deleted:[],body:[],steps:{},meals:{},water:{},active:null,demo:false,
+ reminders:defReminders(),pushOn:false}}
+function defReminders(){return[
+ {id:"water",title:"💧 Час випити води",body:"Склянка води — і відміть її в DeFit",enabled:true,days:[1,2,3,4,5],start:540,end:1080,every:60},
+ {id:"move",title:"🚶 Перерва від сидіння",body:"Встань, пройдися 2–3 хвилини, розімни спину й шию",enabled:true,days:[1,2,3,4,5],start:570,end:1050,every:60}]}
 let S;
 try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 if(!S||!S.v)S=fresh();
+if(!Array.isArray(S.reminders))S.reminders=defReminders();
 /* ---------- persistence: local copy + Supabase (same project/accounts as DeFin & DeSave) ---------- */
 const SB_URL="https://kaiishbdzmpeojnverve.supabase.co",SB_KEY="sb_publishable_rEzAtghOxEwpVROUvSlz7Q_v4YmL7b9";
 const cloud={on:false,sb:null,user:null,chain:{},timer:null,schema:true,lastPull:0};
@@ -373,7 +401,75 @@ async function pull(){
   const meta=cloud.user.user_metadata||{};if(!S.name&&meta.full_name)S.name=meta.full_name;
   if(S.name||S.demo){S.updated=S.updated||Date.now();pushState();S.sessions.forEach(pushSession)}
  }
+ if(!Array.isArray(S.reminders))S.reminders=defReminders();
+ if(cloud.on&&S.pushOn)syncReminders();
  render();
+}
+/* ---------- push reminders ---------- */
+const VAPID_PUB="BCnSOA9kGmAnR-ik10V6AddAN47Vt25yR2_5IBeP8U64YM8qGfi1tB6KrBfB_ERBdbL8baGgbjdsWLIwo2n1ptY";
+const DAYN=["Пн","Вт","Ср","Чт","Пт","Сб","Нд"];
+const hm=m=>Math.floor(m/60)+":"+pad(m%60), hhmm=m=>pad(Math.floor(m/60))+":"+pad(m%60);
+const toMin=v=>{const [h,m]=String(v||"0:0").split(":").map(Number);return (h||0)*60+(m||0)};
+const pushSupported=()=>"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window;
+const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const standalone=()=>window.matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+let remTimer=null;
+function syncReminders(){if(!cloud.on)return;clearTimeout(remTimer);remTimer=setTimeout(()=>{
+ const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||"Europe/Warsaw",ids=S.reminders.map(r=>r.id);
+ serial("rem",async()=>{
+  const rows=S.reminders.map(r=>({user_id:cloud.user.id,id:r.id,title:r.title,body:r.body||"",enabled:!!r.enabled,days:r.days,start_min:r.start,end_min:r.end,every_min:r.every,tz,updated_at:new Date().toISOString()}));
+  if(rows.length){const u=await cloud.sb.from("defit_reminders").upsert(rows);if(u.error)throw u.error}
+  const q=cloud.sb.from("defit_reminders").delete().eq("user_id",cloud.user.id);
+  return ids.length?q.not("id","in","("+ids.map(i=>'"'+i+'"').join(",")+")"):q;
+ })},800)}
+function b64u(s){const p="=".repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+async function enablePush(){
+ if(!pushSupported())return toast(isIOS?"Спершу додай DeFit на екран Початок":"Браузер не підтримує сповіщення");
+ if(!cloud.on)return authSheet("in");
+ let perm="denied";try{perm=await Notification.requestPermission()}catch(e){}
+ if(perm!=="granted")return toast("Сповіщення заборонені в налаштуваннях телефона");
+ try{
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(VAPID_PUB)});
+  const j=sub.toJSON();
+  const r=await cloud.sb.from("defit_push_subs").upsert({user_id:cloud.user.id,endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth,ua:navigator.userAgent.slice(0,180)});
+  if(r.error)throw r.error;
+  S.pushOn=true;save();syncReminders();render();toast("Нагадування увімкнено");
+ }catch(e){console.warn(e);toast("Не вдалося увімкнути: "+(e.message||"помилка"))}
+}
+async function disablePush(){
+ try{const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();
+  if(sub){if(cloud.on)await cloud.sb.from("defit_push_subs").delete().eq("user_id",cloud.user.id).eq("endpoint",sub.endpoint);await sub.unsubscribe()}}catch(e){console.warn(e)}
+ S.pushOn=false;save();render();toast("Нагадування вимкнено на цьому телефоні");
+}
+async function testPush(){
+ try{const {data:{session}}=await cloud.sb.auth.getSession();
+  const r=await fetch(SB_URL+"/functions/v1/defit-push-tick",{method:"POST",headers:{"Content-Type":"application/json",apikey:SB_KEY,Authorization:"Bearer "+session.access_token},body:JSON.stringify({test:true})});
+  const j=await r.json().catch(()=>({}));toast(j.sent?"Надіслано — глянь на сповіщення":"Не надіслано: "+(j.error||"немає підписки"))}
+ catch(e){toast("Сервер сповіщень недоступний")}
+}
+function remSummary(r){const d=r.days.slice().sort();const days=d.length===7?"Щодня":d.join()==="1,2,3,4,5"?"Пн–Пт":d.join()==="6,7"?"Сб–Нд":d.map(x=>DAYN[x-1]).join(", ");
+ return days+" · "+hm(r.start)+"–"+hm(r.end)+" · кожні "+(r.every<60||r.every%60?r.every+" хв":r.every===60?"годину":r.every/60+" год")}
+function remindersBlock(){
+ const sup=pushSupported(),needHome=isIOS&&!standalone();
+ const head=`<div class="card glass"><div class="rem-h"><span class="tile" style="color:var(--b)">${ic("clock")}</span><div class="main"><b>Пуш-сповіщення</b>
+  <small>${S.pushOn?"Увімкнено на цьому телефоні":"Приходять, навіть коли DeFit закритий"}</small></div>
+  ${S.pushOn?`<label class="switch"><input type="checkbox" checked data-push="off" aria-label="Вимкнути сповіщення"><span></span></label>`:""}</div>
+  ${needHome?`<div class="note warn">На iPhone сповіщення працюють лише з іконки на екрані Початок: Safari → «Поділитися» → «На екран Початок», потім відкрий DeFit звідти.</div>`:
+   !sup?`<div class="note warn">Цей браузер не підтримує пуш-сповіщення.</div>`:
+   !cloud.on?`<div class="note">Щоб нагадування приходили, увійди в акаунт.</div><button class="btn pri" style="margin-top:10px" data-act="auth" data-m="in">Увійти</button>`:
+   !S.pushOn?`<button class="btn pri" style="margin-top:12px" data-act="push-on">Увімкнути нагадування</button>`:
+   `<button class="btn sec" style="margin-top:12px" data-act="push-test">Надіслати тестове</button>`}</div>`;
+ const items=S.reminders.map((r,i)=>`<div class="rem glass ${r.enabled?"":"off"}">
+  <div class="rem-h"><div class="main"><b>${esc(r.title)}</b><small>${remSummary(r)}</small></div>
+  <label class="switch"><input type="checkbox" ${r.enabled?"checked":""} data-rem="enabled" data-i="${i}" aria-label="Увімкнути ${esc(r.title)}"><span></span></label></div>
+  <div class="days">${DAYN.map((n,d)=>`<button data-act="rem-day" data-i="${i}" data-d="${d+1}" aria-pressed="${r.days.includes(d+1)}">${n}</button>`).join("")}</div>
+  <div class="rem-t"><div class="field"><label>З</label><input type="time" value="${hhmm(r.start)}" data-rem="start" data-i="${i}"></div>
+   <div class="field"><label>До</label><input type="time" value="${hhmm(r.end)}" data-rem="end" data-i="${i}"></div>
+   <div class="field"><label>Як часто</label><select data-rem="every" data-i="${i}">${[15,30,45,60,90,120,180].map(v=>`<option value="${v}" ${v===r.every?"selected":""}>${v<60||v%60?v+" хв":v/60+" год"}</option>`).join("")}</select></div></div>
+  ${r.id!=="water"&&r.id!=="move"?`<div class="rem-f"><button data-act="rem-del" data-i="${i}">Видалити</button></div>`:""}</div>`).join("");
+ return head+items+`<button class="btn sec" style="margin-top:10px" data-act="rem-add">${ic("plus",2.4)}Своє нагадування</button>`;
 }
 async function initCloud(){
  try{const sb=await sbClient();const {data:{session}}=await sb.auth.getSession();if(!session)return;cloud.user=session.user;await pull()}
@@ -609,6 +705,8 @@ function profile(){
   <span style="position:absolute;right:-2px;bottom:-2px;width:26px;height:26px;border-radius:50%;background:#fff;display:grid;place-items:center;color:var(--b);box-shadow:0 2px 8px rgba(0,0,0,.12)">${ic("cam")}</span>
   <input type="file" accept="image/*" id="photo" hidden></label>
   <div class="field" style="flex:1"><label for="p-name">Імʼя</label><input id="p-name" value="${esc(S.name)}" data-pf="name"></div></div>
+ <div class="sh"><h2>Нагадування</h2><span class="meta">вода й перерви</span></div>
+ ${remindersBlock()}
  <div class="sh"><h2>Цілі</h2></div>
  <div class="card glass" style="padding-block:6px">
   <div class="setrow"><div><b>Цільова вага</b><p>Темп 0,5–0,7 кг на тиждень</p></div>${step("weight",g.weight," кг",1)}</div>
@@ -763,6 +861,14 @@ document.addEventListener("click",ev=>{
  case"auth":authSheet(d.m);break;
  case"auth-go":signIn(d.m);break;
  case"signout":signOut();break;
+ case"push-on":enablePush();break;
+ case"push-test":testPush();break;
+ case"rem-day":{const r=S.reminders[d.i],x=+d.d;if(r.days.includes(x)&&r.days.length===1)return toast("Залиш хоча б один день");r.days=r.days.includes(x)?r.days.filter(y=>y!==x):[...r.days,x].sort();save();syncReminders();render();break}
+ case"rem-del":S.reminders.splice(+d.i,1);save();syncReminders();render();break;
+ case"rem-add":sheet(`<h3>Своє нагадування</h3><p class="s">Наприклад: «Випий протеїн» або «Зроби 20 присідань»</p>
+  <div class="field"><label for="rn">Текст</label><input id="rn" maxlength="60" placeholder="Зроби 20 присідань"></div>
+  <button class="btn pri" data-act="rem-save">Додати</button>`);setTimeout(()=>{const i=$("#rn");i&&i.focus()},300);break;
+ case"rem-save":{const t=$("#rn").value.trim();if(!t)return $("#rn").focus();S.reminders.push({id:"r"+uid(),title:"⏰ "+t,body:"Нагадування DeFit",enabled:true,days:[1,2,3,4,5],start:600,end:1080,every:120});save();syncReminders();closeSheet();render();break}
  case"close":closeSheet();break;
  }
 });
@@ -777,6 +883,10 @@ document.addEventListener("change",ev=>{
   c.getContext("2d").drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,s,s);S.photo=c.toDataURL("image/jpeg",.82);save();render()};img.src=r.result};r.readAsDataURL(t.files[0])}
  if(t.id==="import"&&t.files[0]){const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!x.v||!x.program)throw 0;dropAllSessions(S.sessions.map(s=>s.id));S=Object.assign(fresh(),x);save();S.sessions.forEach(pushSession);render();toast("Дані відновлено")}catch(e){toast("Це не файл DeFit")}};r.readAsText(t.files[0])}
  if(t.dataset.pf==="name")render();
+ if(t.dataset.push==="off"){disablePush()}
+ if(t.dataset.rem){const r=S.reminders[t.dataset.i],k=t.dataset.rem;
+  if(k==="enabled")r.enabled=t.checked;else if(k==="every")r.every=+t.value;else{const v=toMin(t.value);if(k==="start")r.start=v;else r.end=v;if(r.end<=r.start)r.end=Math.min(1439,r.start+60)}
+  save();syncReminders();render()}
 });
 document.addEventListener("keydown",ev=>{
  if(ev.key==="Escape")closeSheet();
