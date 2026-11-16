@@ -14,7 +14,14 @@ const cors = {
 };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, "Content-Type": "application/json" } });
 
-webpush.setVapidDetails("https://defit-beta.vercel.app", VAPID_PUBLIC, Deno.env.get("VAPID_PRIVATE_KEY") ?? "");
+let vapidReady = false;
+function initVapid() {
+  if (vapidReady) return true;
+  const priv = Deno.env.get("VAPID_PRIVATE_KEY");
+  if (!priv) { console.error("VAPID_PRIVATE_KEY secret is missing"); return false; }
+  webpush.setVapidDetails("https://defit-beta.vercel.app", VAPID_PUBLIC, priv);
+  return (vapidReady = true);
+}
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
 
 function local(tz: string) {
@@ -43,6 +50,7 @@ async function sendTo(userId: string, payload: Record<string, unknown>) {
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (!initVapid()) return json({ error: "VAPID_PRIVATE_KEY secret is missing" }, 500);
   let body: Record<string, unknown> = {};
   try { body = await req.json(); } catch { /* cron sends {} */ }
 
