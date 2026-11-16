@@ -58,7 +58,7 @@ Deno.serve(async (req) => {
     const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
     const { data } = await sb.auth.getUser(token);
     if (!data?.user) return json({ error: "unauthorized" }, 401);
-    const sent = await sendTo(data.user.id, { title: "DeFit", body: "Сповіщення працюють 👍", tag: "defit-test" });
+    const sent = await sendTo(data.user.id, { title: "✅ Сповіщення працюють", body: "Так виглядатимуть нагадування про воду й перерви", tag: "defit-test" });
     return json({ sent });
   }
 
