@@ -603,12 +603,13 @@ function train(){
  return `<header class="hdr"><h1 class="page-title">Тренування</h1></header>
  <div class="seg glass">${["A","B"].map(k=>`<button data-act="pday" data-d="${k}" aria-pressed="${k===d}">${esc(S.program[k].name)}${k===nextDay()?" · наступне":""}</button>`).join("")}</div>
  <div class="prog glass"><span class="label">${p.ex.length} вправ · ~50 хв</span><h3>${esc(p.name)}</h3>
- <p>3 підходи по 8–12 повторень. Відпочинок ${S.rest} с. Останні 1–2 повтори мають бути важкими.</p>
+ <p>Відпочинок між підходами ${S.rest} с. Останні 1–2 повтори мають бути важкими.</p>
  <button class="btn pri" style="margin-top:14px" data-act="start" data-d="${d}">${icFill("play")}Почати ${esc(p.name)}</button></div>
- <div class="sh"><h2>Вправи</h2><button class="meta" data-tab="me">Змінити</button></div>
+ <div class="sh"><h2>Вправи</h2><span class="meta">натисни, щоб змінити</span></div>
  <div class="rows">${p.ex.map((e,i)=>{const l=lastFor(e.id),ready=l&&readyUp(e,l.e);
-  return `<div class="row"><span class="tile">${i+1}</span><div class="main"><div class="name">${esc(e.name)}</div><div class="sub">${lastStr(e.id,e.unit)}</div></div>
-  <div class="amt">${ready?'<span class="chip good">+ вага</span>':`<div class="p num">${e.sets}×${esc(e.reps)}${e.unit==="s"?" с":""}</div>`}</div></div>`}).join("")}</div>
+  return `<button class="row" data-act="exedit" data-k="${d}" data-i="${i}"><span class="tile">${i+1}</span><div class="main"><div class="name">${esc(e.name)}</div><div class="sub">${lastStr(e.id,e.unit)}</div></div>
+  <div class="amt">${ready?'<span class="chip good">+ вага</span>':`<div class="p num">${exSpec(e)}</div>`}</div></button>`}).join("")}
+  <button class="row" data-act="exnew" data-k="${d}" style="color:var(--b)"><span class="tile">${ic("plus",2.2)}</span><div class="main"><div class="name" style="color:var(--b)">Додати вправу</div></div></button></div>
  <div class="card glass" style="margin-top:14px"><span class="label">Розминка, 5–7 хв</span><p style="margin:6px 0 0;font-size:14px;color:var(--ink-2)">Доріжка або велотренажер, потім 1–2 легкі підходи першої вправи. Після силових 15–20 хв ходьби на доріжці з нахилом.</p></div>`;
 }
 function readyUp(ex,e){const d=e.sets.filter(z=>z.done);return ex.unit!=="s"&&!ex.bw&&d.length>=ex.sets&&d.every(z=>z.r>=upper(ex.reps))}
@@ -695,10 +696,10 @@ function profile(){
  const g=S.goal;
  const step=(k,v,u,st)=>`<div class="stepper"><button data-act="step" data-k="${k}" data-d="${-st}" aria-label="Менше">−</button><b class="num">${fmt(v,0)}${u}</b><button data-act="step" data-k="${k}" data-d="${st}" aria-label="Більше">+</button></div>`;
  const progEdit=k=>`<div class="card glass"><span class="label">${esc(S.program[k].name)}</span>
-  ${S.program[k].ex.map((e,i)=>`<div class="pex"><div class="main"><b>${esc(e.name)}</b><small class="num">${e.sets}×${esc(e.reps)}${e.unit==="s"?" с":""}</small></div>
+  ${S.program[k].ex.map((e,i)=>`<div class="pex"><button class="main" style="text-align:left" data-act="exedit" data-k="${k}" data-i="${i}"><b>${esc(e.name)}</b><small class="num">${exSpec(e)} · змінити</small></button>
   <button data-act="exup" data-k="${k}" data-i="${i}" aria-label="Вище" ${i?"":"disabled style=\"opacity:.25\""}>${ic("up")}</button>
   <button data-act="exdel" data-k="${k}" data-i="${i}" aria-label="Видалити">${ic("trash")}</button></div>`).join("")}
-  <div style="display:flex;gap:8px;margin-top:10px"><div class="field" style="flex:1"><input id="add-${k}" placeholder="Нова вправа, напр. Біцепс" aria-label="Нова вправа"></div><button class="btn sec sm" data-act="exadd" data-k="${k}">${ic("plus",2.4)}</button></div></div>`;
+  <button class="btn sec" style="margin-top:10px" data-act="exnew" data-k="${k}">${ic("plus",2.4)}Додати вправу</button></div>`;
  return `<header class="hdr"><h1 class="page-title">Профіль</h1></header>
  <div class="card glass" style="display:flex;align-items:center;gap:14px">
   <label style="position:relative;cursor:pointer">${avatar().replace('class="avatar"','class="avatar" style="width:64px;height:64px;font-size:24px"')}
@@ -728,6 +729,43 @@ function profile(){
   <label class="btn sec" style="cursor:pointer">Відновити з копії<input type="file" accept="application/json" id="import" hidden></label>
   <button class="btn danger" data-act="reset">Видалити всі дані</button>
  </div>`;
+}
+
+/* ---------- exercise editor ---------- */
+function exSpec(e){return e.sets+"×"+e.reps+(e.unit==="s"?" с":"")}
+function repRange(r){const m=String(r).match(/\d+/g)||["10"];return [+m[0],+(m[1]||m[0])]}
+let exTmp=null;
+function exSheet(k,i){
+ const isNew=i==null,e=isNew?{name:"",sets:3,reps:"10",unit:null,bw:false}:S.program[k].ex[i];
+ const [a,b]=repRange(e.reps);
+ exTmp={k,i:isNew?null:i,sets:e.sets,type:e.unit==="s"?"time":e.bw?"bw":"kg"};
+ const typeBtn=(t,l)=>`<button data-act="ext" data-t="${t}" aria-pressed="${exTmp.type===t}">${l}</button>`;
+ sheet(`<h3>${isNew?"Нова вправа":"Вправа"}</h3><p class="s">${esc(S.program[k].name)}</p>
+ <div class="field"><label for="ex-n">Назва</label><input id="ex-n" value="${esc(e.name)}" placeholder="Напр. Згинання на біцепс" maxlength="50"></div>
+ <div class="setrow" style="border:0;padding:2px 0"><div><b>Підходи</b></div><div class="stepper"><button data-act="exs" data-d="-1" aria-label="Менше">−</button><b class="num" id="ex-s">${exTmp.sets}</b><button data-act="exs" data-d="1" aria-label="Більше">+</button></div></div>
+ <div class="grid2"><div class="field"><label for="ex-a" id="ex-al">${exTmp.type==="time"?"Секунд від":"Повторень від"}</label><input id="ex-a" inputmode="numeric" value="${a}"></div>
+ <div class="field"><label for="ex-b">до</label><input id="ex-b" inputmode="numeric" value="${b}"></div></div>
+ <div class="field"><label>Тип</label><div class="seg glass" style="margin-top:0">${typeBtn("kg","З вагою")}${typeBtn("bw","Власна вага")}${typeBtn("time","На час")}</div></div>
+ ${S.active&&!isNew&&S.active.day===k?`<p class="s" style="margin:0">Зміни одразу застосуються й до поточного тренування.</p>`:""}
+ <button class="btn pri" data-act="exsave">Зберегти</button>
+ ${isNew?"":`<button class="btn danger" data-act="exdel" data-k="${k}" data-i="${i}">Видалити вправу</button>`}`);
+ if(isNew)setTimeout(()=>{const x=$("#ex-n");x&&x.focus()},300);
+}
+function exSave(){
+ const t=exTmp,name=$("#ex-n").value.trim();if(!name){$("#ex-n").focus();return}
+ let a=Math.max(1,parseInt($("#ex-a").value)||10),b=Math.max(1,parseInt($("#ex-b").value)||a);if(b<a)[a,b]=[b,a];
+ const reps=a===b?String(a):a+"–"+b,ar=S.program[t.k].ex;
+ const ex=t.i==null?{id:"x"+uid()}:ar[t.i];
+ Object.assign(ex,{name,sets:t.sets,reps});
+ if(t.type==="time"){ex.unit="s";delete ex.bw}else if(t.type==="bw"){ex.bw=true;delete ex.unit}else{delete ex.unit;delete ex.bw}
+ if(t.i==null)ar.push(ex);
+ // keep a running workout in step with the program
+ const ae=S.active&&S.active.day===t.k&&S.active.ex.find(x=>x.id===ex.id);
+ if(ae){Object.assign(ae,{name,reps,unit:ex.unit,bw:ex.bw});
+  while(ae.sets.length<t.sets){const l=ae.sets[ae.sets.length-1];ae.sets.push({w:l?l.w:null,r:null,ph:l?(l.r||l.ph):null,done:false})}
+  while(ae.sets.length>t.sets&&!ae.sets[ae.sets.length-1].done)ae.sets.pop()}
+ else if(S.active&&S.active.day===t.k&&t.i==null)S.active.ex.push({id:ex.id,name,reps,unit:ex.unit,bw:ex.bw,sets:Array.from({length:t.sets},()=>({w:null,r:null,ph:null,done:false}))});
+ save();closeSheet();render();toast(t.i==null?"Вправу додано":"Збережено");
 }
 
 /* ---------- rest timer ---------- */
@@ -854,8 +892,12 @@ document.addEventListener("click",ev=>{
  case"pex":progEx=d.id;render();break;
  case"step":{const k=d.k,dv=+d.d;if(k==="rest")S.rest=Math.min(300,Math.max(30,S.rest+dv));else{const lim={weight:[40,200],kcal:[1200,4000],protein:[40,300],steps:[2000,30000],water:[4,16],perWeek:[1,6]}[k];S.goal[k]=Math.min(lim[1],Math.max(lim[0],S.goal[k]+dv))}save();render();break}
  case"exup":{const ar=S.program[d.k].ex,i=+d.i;if(i>0){[ar[i-1],ar[i]]=[ar[i],ar[i-1]];save();render()}break}
- case"exdel":{const ar=S.program[d.k].ex;if(ar.length<=1)return toast("Залиш хоча б одну вправу");ar.splice(+d.i,1);save();render();break}
- case"exadd":{const inp=$("#add-"+d.k),n=inp.value.trim();if(!n)return inp.focus();S.program[d.k].ex.push({id:"x"+uid(),name:n,sets:3,reps:"10–12"});save();render();toast("Вправу додано");break}
+ case"exdel":{const ar=S.program[d.k].ex;if(ar.length<=1)return toast("Залиш хоча б одну вправу");const nm=ar[+d.i].name;confirmLike("Вправа «"+esc(nm)+"» зникне з програми. Історія тренувань залишиться.",()=>{ar.splice(+d.i,1);save();render()});break}
+ case"exedit":exSheet(d.k,+d.i);break;
+ case"exnew":exSheet(d.k,null);break;
+ case"exs":exTmp.sets=Math.min(8,Math.max(1,exTmp.sets+(+d.d)));$("#ex-s").textContent=exTmp.sets;break;
+ case"ext":exTmp.type=d.t;document.querySelectorAll('[data-act="ext"]').forEach(b=>b.setAttribute("aria-pressed",b.dataset.t===d.t));$("#ex-al").textContent=d.t==="time"?"Секунд від":"Повторень від";break;
+ case"exsave":exSave();break;
  case"export":exportData();break;
  case"reset":confirmLike("Усі тренування, вага і налаштування будуть видалені з цього телефона.",()=>{dropAllSessions(S.sessions.map(s=>s.id));S=fresh();save();tab="home";render()});break;
  case"auth":authSheet(d.m);break;
