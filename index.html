@@ -805,7 +805,36 @@ function sessSheet(id){
  sheet(`<h3>${esc(S.program[s.day]?S.program[s.day].name:"Тренування")}</h3><p class="s">${WDL[new Date(s.start).getDay()]}, ${dShort(ymd(s.start))} · ${dur(s.end-s.start)}</p>
  <div class="rows">${s.ex.map(e=>{const d=e.sets.filter(z=>z.done);return `<div class="row"><div class="main"><div class="name">${esc(e.name)}</div>
  <div class="sub num">${d.length?d.map(z=>(z.w?fmt(z.w)+"×":"")+z.r+(e.unit==="s"?"с":"")).join(" · "):"пропущено"}</div></div></div>`}).join("")}</div>
+ <button class="btn pri" data-act="se-open" data-id="${s.id}">Редагувати</button>
  <button class="btn danger" data-act="delsess" data-id="${s.id}">Видалити тренування</button>`);
+}
+/* ---------- edit a finished workout ---------- */
+let seTmp=null;
+function sessEdit(id){const s=S.sessions.find(x=>x.id===id);if(!s)return;
+ seTmp=JSON.parse(JSON.stringify(s));seTmp._d=ymd(s.start);seTmp._m=Math.max(1,Math.round((s.end-s.start)/60000));renderSessEdit()}
+function renderSessEdit(){const s=seTmp;
+ sheet(`<h3>Редагувати тренування</h3><p class="s">${esc(S.program[s.day]?S.program[s.day].name:"Тренування")}</p>
+ <div class="grid2"><div class="field"><label for="se-d">Дата</label><input type="date" id="se-d" value="${s._d}" max="${today()}"></div>
+ <div class="field"><label for="se-m">Тривалість, хв</label><input id="se-m" inputmode="numeric" value="${s._m}"></div></div>
+ ${s.ex.map((e,i)=>`<section class="ex glass" style="margin-top:0"><div class="ex-h"><div><b>${esc(e.name)}</b><small>${e.sets.length?e.sets.length+" підх.":"немає підходів"}</small></div>
+  <button class="icon-btn" style="width:36px;height:36px;color:var(--ink-3)" data-act="se-exdel" data-e="${i}" aria-label="Прибрати вправу">${ic("trash")}</button></div>
+  ${e.sets.length?`<div class="sets"><div class="set-h"><span>#</span><span>${e.bw?"+кг":"кг"}</span><span>${e.unit==="s"?"сек":"повт"}</span><span></span></div>
+  ${e.sets.map((z,j)=>`<div class="set"><span class="n">${j+1}</span>
+   <input inputmode="decimal" data-se="w" data-e="${i}" data-s="${j}" value="${z.w==null?"":z.w}" placeholder="—" aria-label="Вага, підхід ${j+1}">
+   <input inputmode="numeric" data-se="r" data-e="${i}" data-s="${j}" value="${z.r==null?"":z.r}" placeholder="0" aria-label="Повтори, підхід ${j+1}">
+   <button class="ok" data-act="se-setdel" data-e="${i}" data-s="${j}" aria-label="Видалити підхід ${j+1}">${ic("x",2.2)}</button></div>`).join("")}</div>`:""}
+  <div class="ex-f"><button data-act="se-setadd" data-e="${i}">+ Підхід</button></div></section>`).join("")}
+ <button class="btn pri" data-act="se-save">Зберегти зміни</button>
+ <button class="btn ghost" data-act="close">Скасувати</button>`);
+}
+function sessSave(){
+ const t=seTmp,i=S.sessions.findIndex(x=>x.id===t.id);if(i<0)return closeSheet();
+ const old=new Date(S.sessions[i].start),d=parseD(t._d||ymd(old));d.setHours(old.getHours(),old.getMinutes(),0,0);
+ const start=d.getTime(),mins=Math.min(600,Math.max(1,parseInt(t._m)||1));
+ const ex=t.ex.map(e=>Object.assign({},e,{sets:e.sets.filter(z=>(z.r||0)>0||(z.w||0)>0).map(z=>({w:z.w,r:z.r||0,done:true}))})).filter(e=>e.sets.length);
+ if(!ex.length)return toast("Залиш хоча б один підхід або видали тренування");
+ const s={id:t.id,day:t.day,start,end:start+mins*60000,ex};
+ S.sessions[i]=s;pushSession(s);save();closeSheet();render();toast("Тренування оновлено");
 }
 function finish(){
  const a=S.active,done=a.ex.reduce((n,e)=>n+e.sets.filter(z=>z.done).length,0);
@@ -887,6 +916,11 @@ document.addEventListener("click",ev=>{
  case"water":{const n=+d.i+1;S.water[today()]=(S.water[today()]||0)===n?n-1:n;save();render();break}
  case"water+":S.water[today()]=Math.min(S.goal.water,(S.water[today()]||0)+1);save();render();toast("Вода: "+S.water[today()]+" з "+S.goal.water);break;
  case"sess":sessSheet(d.id);break;
+ case"se-open":sessEdit(d.id);break;
+ case"se-setadd":{const e=seTmp.ex[d.e],l=e.sets[e.sets.length-1];e.sets.push({w:l?l.w:null,r:l?l.r:null,done:true});renderSessEdit();break}
+ case"se-setdel":seTmp.ex[d.e].sets.splice(+d.s,1);renderSessEdit();break;
+ case"se-exdel":if(seTmp.ex.length<=1)return toast("Це остання вправа — щоб прибрати все, видали тренування");seTmp.ex.splice(+d.e,1);renderSessEdit();break;
+ case"se-save":sessSave();break;
  case"delsess":confirmLike("Тренування буде видалено з історії.",()=>{S.sessions=S.sessions.filter(s=>s.id!==d.id);(S.deleted=S.deleted||[]).push(d.id);dropSession(d.id);save();render()});break;
  case"pmode":progMode=d.m;render();break;
  case"pex":progEx=d.id;render();break;
@@ -916,6 +950,9 @@ document.addEventListener("click",ev=>{
 });
 document.addEventListener("input",ev=>{
  const t=ev.target;
+ if(t.dataset.se&&seTmp){seTmp.ex[t.dataset.e].sets[t.dataset.s][t.dataset.se]=num(t.value)}
+ if(t.id==="se-d"&&seTmp)seTmp._d=t.value;
+ if(t.id==="se-m"&&seTmp)seTmp._m=t.value;
  if(t.dataset.in&&S.active){const z=S.active.ex[t.dataset.e].sets[t.dataset.s];z[t.dataset.in]=num(t.value);save()}
  if(t.dataset.pf==="name"){S.name=t.value;save()}
 });
